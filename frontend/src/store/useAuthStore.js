@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { authAPI } from '../services/api';
+import { getErrorMessage, ErrorCode } from '../utils/errorCodes';
 
 const useAuthStore = create(
   persist(
@@ -10,9 +11,22 @@ const useAuthStore = create(
       isAuthenticated: false,
       isLoading: false,
       error: null,
+      errorCode: null,
+
+      extractErrorInfo: (error) => {
+        const errorData = error.response?.data;
+        const errorCode = errorData?.error_code;
+        const errorMessage = errorData?.error || getErrorMessage(errorCode, '操作失败');
+        
+        return {
+          errorCode,
+          errorMessage,
+          details: errorData?.details,
+        };
+      },
 
       register: async (userData) => {
-        set({ isLoading: true, error: null });
+        set({ isLoading: true, error: null, errorCode: null });
         try {
           const response = await authAPI.register(userData);
           const { user, access_token } = response.data;
@@ -28,16 +42,24 @@ const useAuthStore = create(
           
           return { success: true, user };
         } catch (error) {
+          const { errorCode, errorMessage } = get().extractErrorInfo(error);
+          
           set({
-            error: error.response?.data?.error || '注册失败',
+            error: errorMessage,
+            errorCode,
             isLoading: false,
           });
-          return { success: false, error: error.response?.data?.error || '注册失败' };
+          
+          return { 
+            success: false, 
+            error: errorMessage,
+            errorCode,
+          };
         }
       },
 
       login: async (credentials) => {
-        set({ isLoading: true, error: null });
+        set({ isLoading: true, error: null, errorCode: null });
         try {
           const response = await authAPI.login(credentials);
           const { user, access_token } = response.data;
@@ -53,11 +75,19 @@ const useAuthStore = create(
           
           return { success: true, user };
         } catch (error) {
+          const { errorCode, errorMessage } = get().extractErrorInfo(error);
+          
           set({
-            error: error.response?.data?.error || '登录失败',
+            error: errorMessage,
+            errorCode,
             isLoading: false,
           });
-          return { success: false, error: error.response?.data?.error || '登录失败' };
+          
+          return { 
+            success: false, 
+            error: errorMessage,
+            errorCode,
+          };
         }
       },
 
@@ -69,6 +99,7 @@ const useAuthStore = create(
           isAuthenticated: false,
           isLoading: false,
           error: null,
+          errorCode: null,
         });
       },
 
@@ -102,16 +133,22 @@ const useAuthStore = create(
           });
           return { success: true, user: response.data.user };
         } catch (error) {
+          const { errorCode, errorMessage } = get().extractErrorInfo(error);
           set({
-            error: error.response?.data?.error || '更新失败',
+            error: errorMessage,
+            errorCode,
             isLoading: false,
           });
-          return { success: false, error: error.response?.data?.error };
+          return { 
+            success: false, 
+            error: errorMessage,
+            errorCode,
+          };
         }
       },
 
-      setError: (error) => set({ error }),
-      clearError: () => set({ error: null }),
+      setError: (error, errorCode = null) => set({ error, errorCode }),
+      clearError: () => set({ error: null, errorCode: null }),
     }),
     {
       name: 'auth-storage',

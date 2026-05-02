@@ -1,4 +1,6 @@
 import axios from 'axios';
+import { getErrorMessage, isAuthError, ErrorCode } from '../utils/errorCodes';
+import { toast } from 'react-toastify';
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
 
@@ -19,17 +21,89 @@ api.interceptors.request.use(
     return config;
   },
   (error) => {
+    console.error('Request error:', error);
     return Promise.reject(error);
   }
 );
 
+export function extractErrorInfo(error) {
+  const result = {
+    errorCode: ErrorCode.UNKNOWN_ERROR,
+    message: '操作失败，请稍后重试',
+    details: {},
+    originalError: error,
+  };
+  
+  if (error.response) {
+    const { data, status } = error.response;
+    
+    if (data && typeof data === 'object') {
+      result.errorCode = data.error_code ?? ErrorCode.UNKNOWN_ERROR;
+      result.message = data.error ?? getErrorMessage(result.errorCode);
+      result.details = data.details ?? {};
+      
+      if (data.error_code === ErrorCode.SUCCESS) {
+        result.message = '操作成功';
+      }
+    } else if (typeof data === 'string') {
+      result.message = data;
+    }
+    
+    if (status === 401 && result.errorCode === ErrorCode.UNKNOWN_ERROR) {
+      result.errorCode = ErrorCode.AUTH_PERMISSION_DENIED;
+      result.message = '登录已过期，请重新登录';
+    }
+    
+    if (status === 404 && result.errorCode === ErrorCode.UNKNOWN_ERROR) {
+      result.errorCode = ErrorCode.RESOURCE_NOT_FOUND;
+      result.message = '请求的资源不存在';
+    }
+    
+    if (status >= 500 && result.errorCode === ErrorCode.UNKNOWN_ERROR) {
+      result.errorCode = ErrorCode.DATABASE_ERROR;
+      result.message = '服务器内部错误，请稍后重试';
+    }
+  } else if (error.request) {
+    result.errorCode = ErrorCode.EXTERNAL_SERVICE_ERROR;
+    result.message = '网络请求失败，请检查网络连接';
+  } else if (error.message) {
+    result.message = error.message;
+  }
+  
+  return result;
+}
+
+export function handleApiError(error, options = {}) {
+  const { showToast = true, redirectOnAuth = true } = options;
+  const errorInfo = extractErrorInfo(error);
+  
+  if (isAuthError(errorInfo.errorCode) && redirectOnAuth) {
+    localStorage.removeItem('access_token');
+    if (window.location.pathname !== '/login') {
+      window.location.href = '/login';
+    }
+  }
+  
+  if (showToast) {
+    toast.error(errorInfo.message);
+  }
+  
+  return errorInfo;
+}
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const errorInfo = extractErrorInfo(error);
+    
+    if (isAuthError(errorInfo.errorCode)) {
       localStorage.removeItem('access_token');
-      window.location.href = '/login';
+      if (window.location.pathname !== '/login' && 
+          window.location.pathname !== '/register') {
+        window.location.href = '/login';
+      }
     }
+    
     return Promise.reject(error);
   }
 );

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FaUser, FaEnvelope, FaLock, FaSpinner, FaMapMarkerAlt, FaPhone, FaInfoCircle } from 'react-icons/fa';
+import { FaUser, FaEnvelope, FaLock, FaSpinner, FaMapMarkerAlt, FaPhone, FaInfoCircle, FaEdit, FaCheck, FaTimes, FaSync } from 'react-icons/fa';
 import useAuthStore from '../../store/useAuthStore';
+import { useGeolocation, LocationStatus } from '../../hooks/useGeolocation';
 import { toast } from 'react-toastify';
 
 function Register() {
@@ -20,8 +21,32 @@ function Register() {
   });
   const [errors, setErrors] = useState({});
   const [step, setStep] = useState(1);
+  const [manualLatitude, setManualLatitude] = useState('');
+  const [manualLongitude, setManualLongitude] = useState('');
   const { register, isLoading, error: authError } = useAuthStore();
   const navigate = useNavigate();
+
+  const {
+    location,
+    status: geoStatus,
+    error: geoError,
+    isManualMode,
+    setIsManualMode,
+    hasLocation,
+    getCurrentPosition,
+    setManualLocation,
+  } = useGeolocation({ timeout: 15000 });
+
+  useEffect(() => {
+    if (hasLocation) {
+      setFormData(prev => ({
+        ...prev,
+        latitude: location.latitude,
+        longitude: location.longitude,
+        locationName: location.locationName || prev.locationName,
+      }));
+    }
+  }, [location, hasLocation]);
 
   const validateStep1 = () => {
     const newErrors = {};
@@ -30,11 +55,13 @@ function Register() {
       newErrors.username = '请输入用户名';
     } else if (formData.username.length < 3) {
       newErrors.username = '用户名至少需要3个字符';
+    } else if (formData.username.length > 50) {
+      newErrors.username = '用户名最多50个字符';
     }
     
     if (!formData.email) {
       newErrors.email = '请输入邮箱地址';
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
       newErrors.email = '请输入有效的邮箱地址';
     }
     
@@ -42,6 +69,8 @@ function Register() {
       newErrors.password = '请输入密码';
     } else if (formData.password.length < 6) {
       newErrors.password = '密码至少需要6个字符';
+    } else if (formData.password.length > 128) {
+      newErrors.password = '密码最多128个字符';
     }
     
     if (!formData.confirmPassword) {
@@ -59,35 +88,94 @@ function Register() {
     
     if (!formData.firstName) {
       newErrors.firstName = '请输入名字';
+    } else if (formData.firstName.length > 50) {
+      newErrors.firstName = '名字最多50个字符';
     }
     
     if (!formData.lastName) {
       newErrors.lastName = '请输入姓氏';
+    } else if (formData.lastName.length > 50) {
+      newErrors.lastName = '姓氏最多50个字符';
+    }
+    
+    if (formData.phone && formData.phone.length > 20) {
+      newErrors.phone = '电话号码最多20个字符';
     }
     
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
-  const getCurrentLocation = () => {
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const { latitude, longitude } = position.coords;
-          setFormData(prev => ({
-            ...prev,
-            latitude,
-            longitude,
-            locationName: `当前位置 (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`
-          }));
-          toast.success('位置获取成功');
-        },
-        (error) => {
-          toast.error('无法获取位置信息');
+  const validateStep3 = () => {
+    const newErrors = {};
+    
+    if (isManualMode) {
+      const hasLat = manualLatitude !== '';
+      const hasLng = manualLongitude !== '';
+      
+      if (hasLat !== hasLng) {
+        newErrors.coordinates = '纬度和经度必须同时提供或同时为空';
+      } else if (hasLat && hasLng) {
+        const lat = parseFloat(manualLatitude);
+        const lng = parseFloat(manualLongitude);
+        
+        if (isNaN(lat) || lat < -90 || lat > 90) {
+          newErrors.latitude = '纬度值必须在-90到90之间';
         }
-      );
+        
+        if (isNaN(lng) || lng < -180 || lng > 180) {
+          newErrors.longitude = '经度值必须在-180到180之间';
+        }
+      }
+    }
+    
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  const handleGetLocation = () => {
+    getCurrentPosition();
+  };
+
+  const handleUseManual = () => {
+    setIsManualMode(true);
+    setManualLatitude(formData.latitude?.toString() || '');
+    setManualLongitude(formData.longitude?.toString() || '');
+  };
+
+  const handleApplyManual = () => {
+    const hasLat = manualLatitude !== '';
+    const hasLng = manualLongitude !== '';
+    
+    if (hasLat && hasLng) {
+      const lat = parseFloat(manualLatitude);
+      const lng = parseFloat(manualLongitude);
+      
+      if (isNaN(lat) || lat < -90 || lat > 90) {
+        toast.error('纬度值必须在-90到90之间');
+        return;
+      }
+      
+      if (isNaN(lng) || lng < -180 || lng > 180) {
+        toast.error('经度值必须在-180到180之间');
+        return;
+      }
+      
+      const success = setManualLocation({
+        latitude: lat,
+        longitude: lng,
+        locationName: formData.locationName || `自定义位置 (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+      });
+      
+      if (success) {
+        toast.success('位置设置成功');
+      }
     } else {
-      toast.error('您的浏览器不支持地理位置服务');
+      setManualLocation({
+        latitude: null,
+        longitude: null,
+        locationName: formData.locationName,
+      });
     }
   };
 
@@ -108,17 +196,25 @@ function Register() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     
+    if (!validateStep3()) {
+      return;
+    }
+    
+    if (isManualMode && manualLatitude && manualLongitude) {
+      handleApplyManual();
+    }
+    
     const userData = {
       username: formData.username,
       email: formData.email,
       password: formData.password,
       first_name: formData.firstName,
       last_name: formData.lastName,
-      phone: formData.phone,
-      bio: formData.bio,
+      phone: formData.phone || null,
+      bio: formData.bio || null,
       latitude: formData.latitude,
       longitude: formData.longitude,
-      location_name: formData.locationName,
+      location_name: formData.locationName || null,
     };
     
     const result = await register(userData);
@@ -127,7 +223,23 @@ function Register() {
       toast.success('注册成功！欢迎加入技能交换平台');
       navigate('/');
     } else {
-      toast.error(result.error || '注册失败');
+      if (result.errorCode) {
+        switch (result.errorCode) {
+          case 1002:
+            setErrors({ email: '邮箱已被注册' });
+            break;
+          case 1003:
+            setErrors({ username: '用户名已被使用' });
+            break;
+          case 1001:
+            setErrors({ password: '密码格式不正确' });
+            break;
+          default:
+            toast.error(result.error || '注册失败');
+        }
+      } else {
+        toast.error(result.error || '注册失败');
+      }
     }
   };
 
@@ -136,6 +248,43 @@ function Register() {
     setFormData(prev => ({ ...prev, [name]: value }));
     if (errors[name]) {
       setErrors(prev => ({ ...prev, [name]: '' }));
+    }
+  };
+
+  const getGeoStatusIcon = () => {
+    switch (geoStatus) {
+      case LocationStatus.LOADING:
+        return <FaSpinner className="animate-spin text-primary-500" />;
+      case LocationStatus.SUCCESS:
+        return <FaCheck className="text-green-500" />;
+      case LocationStatus.ERROR:
+      case LocationStatus.TIMEOUT:
+      case LocationStatus.DENIED:
+      case LocationStatus.UNAVAILABLE:
+        return <FaTimes className="text-red-500" />;
+      default:
+        return null;
+    }
+  };
+
+  const getGeoStatusText = () => {
+    switch (geoStatus) {
+      case LocationStatus.IDLE:
+        return '点击按钮获取当前位置';
+      case LocationStatus.LOADING:
+        return '正在获取位置...';
+      case LocationStatus.SUCCESS:
+        return `位置: ${location.locationName}`;
+      case LocationStatus.TIMEOUT:
+        return '获取位置超时';
+      case LocationStatus.DENIED:
+        return '位置权限被拒绝';
+      case LocationStatus.UNAVAILABLE:
+        return '位置服务不可用';
+      case LocationStatus.ERROR:
+        return geoError || '获取位置失败';
+      default:
+        return '';
     }
   };
 
@@ -206,7 +355,7 @@ function Register() {
                       value={formData.username}
                       onChange={handleChange}
                       className={`input-field pl-10 ${errors.username ? 'border-red-500 focus:ring-red-500' : ''}`}
-                      placeholder="请输入用户名"
+                      placeholder="请输入用户名 (3-50个字符)"
                     />
                   </div>
                   {errors.username && <p className="text-red-500 text-sm mt-1">{errors.username}</p>}
@@ -245,7 +394,7 @@ function Register() {
                         value={formData.password}
                         onChange={handleChange}
                         className={`input-field pl-10 ${errors.password ? 'border-red-500 focus:ring-red-500' : ''}`}
-                        placeholder="请输入密码"
+                        placeholder="请输入密码 (至少6个字符)"
                       />
                     </div>
                     {errors.password && <p className="text-red-500 text-sm mt-1">{errors.password}</p>}
@@ -322,9 +471,10 @@ function Register() {
                       value={formData.phone}
                       onChange={handleChange}
                       className="input-field pl-10"
-                      placeholder="请输入电话号码 (可选)"
+                      placeholder="请输入电话号码 (可选，最多20个字符)"
                     />
                   </div>
+                  {errors.phone && <p className="text-red-500 text-sm mt-1">{errors.phone}</p>}
                 </div>
 
                 <div>
@@ -363,64 +513,136 @@ function Register() {
                 </div>
 
                 <div className="space-y-4">
-                  <button
-                    type="button"
-                    onClick={getCurrentLocation}
-                    className="btn-outline w-full flex items-center justify-center gap-2"
-                  >
-                    <FaMapMarkerAlt />
-                    <span>获取当前位置</span>
-                  </button>
+                  {!isManualMode ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleGetLocation}
+                        disabled={geoStatus === LocationStatus.LOADING}
+                        className="btn-outline w-full flex items-center justify-center gap-2"
+                      >
+                        <FaSync className={geoStatus === LocationStatus.LOADING ? 'animate-spin' : ''} />
+                        <span>{geoStatus === LocationStatus.LOADING ? '获取位置中...' : '获取当前位置'}</span>
+                      </button>
 
-                  <div className="text-center text-secondary-500 text-sm">
-                    或者手动输入位置信息
-                  </div>
+                      {geoStatus !== LocationStatus.IDLE && (
+                        <div className={`flex items-center gap-2 p-3 rounded-lg ${
+                          geoStatus === LocationStatus.SUCCESS 
+                            ? 'bg-green-50 border border-green-200' 
+                            : 'bg-red-50 border border-red-200'
+                        }`}>
+                          {getGeoStatusIcon()}
+                          <span className={`text-sm ${
+                            geoStatus === LocationStatus.SUCCESS ? 'text-green-700' : 'text-red-700'
+                          }`}>
+                            {getGeoStatusText()}
+                          </span>
+                        </div>
+                      )}
 
-                  <div>
-                    <label htmlFor="locationName" className="block text-sm font-medium text-secondary-700 mb-2">
-                      位置名称
-                    </label>
-                    <div className="relative">
-                      <FaMapMarkerAlt className="absolute left-3 top-1/2 transform -translate-y-1/2 text-secondary-400" />
-                      <input
-                        type="text"
-                        id="locationName"
-                        name="locationName"
-                        value={formData.locationName}
-                        onChange={handleChange}
-                        className="input-field pl-10"
-                        placeholder="例如：北京市朝阳区"
-                      />
-                    </div>
-                  </div>
-
-                  {formData.latitude && formData.longitude && (
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-sm font-medium text-secondary-700 mb-2">
-                          纬度
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          value={formData.latitude}
-                          disabled
-                          className="input-field bg-secondary-50 text-secondary-500"
-                        />
+                      <div className="text-center">
+                        <button
+                          type="button"
+                          onClick={handleUseManual}
+                          className="text-primary-600 hover:text-primary-500 text-sm flex items-center justify-center gap-1 mx-auto"
+                        >
+                          <FaEdit />
+                          <span>或者手动输入位置</span>
+                        </button>
                       </div>
-                      <div>
-                        <label className="block text-sm font-medium text-secondary-700 mb-2">
-                          经度
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          value={formData.longitude}
-                          disabled
-                          className="input-field bg-secondary-50 text-secondary-500"
-                        />
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="font-medium text-secondary-700">手动输入位置</h4>
+                        <button
+                          type="button"
+                          onClick={() => setIsManualMode(false)}
+                          className="text-primary-600 hover:text-primary-500 text-sm flex items-center gap-1"
+                        >
+                          <FaSync />
+                          <span>自动获取位置</span>
+                        </button>
                       </div>
-                    </div>
+
+                      <div>
+                        <label htmlFor="locationName" className="block text-sm font-medium text-secondary-700 mb-2">
+                          位置名称
+                        </label>
+                        <div className="relative">
+                          <FaMapMarkerAlt className="absolute left-3 top-1/2 transform -translate-y-1/2 text-secondary-400" />
+                          <input
+                            type="text"
+                            id="locationName"
+                            name="locationName"
+                            value={formData.locationName}
+                            onChange={handleChange}
+                            className="input-field pl-10"
+                            placeholder="例如：北京市朝阳区"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+                        <p className="text-sm text-secondary-600 mb-3">
+                          可选：输入经纬度坐标以获得更精确的位置匹配
+                        </p>
+                        <div className="grid grid-cols-2 gap-4">
+                          <div>
+                            <label htmlFor="manualLatitude" className="block text-sm font-medium text-secondary-700 mb-2">
+                              纬度 <span className="text-secondary-400">(-90 ~ 90)</span>
+                            </label>
+                            <input
+                              type="number"
+                              id="manualLatitude"
+                              step="any"
+                              value={manualLatitude}
+                              onChange={(e) => {
+                                setManualLatitude(e.target.value);
+                                if (errors.latitude) {
+                                  setErrors(prev => ({ ...prev, latitude: '' }));
+                                }
+                              }}
+                              className={`input-field ${errors.latitude ? 'border-red-500 focus:ring-red-500' : ''}`}
+                              placeholder="例如：39.9042"
+                            />
+                            {errors.latitude && <p className="text-red-500 text-sm mt-1">{errors.latitude}</p>}
+                          </div>
+                          <div>
+                            <label htmlFor="manualLongitude" className="block text-sm font-medium text-secondary-700 mb-2">
+                              经度 <span className="text-secondary-400">(-180 ~ 180)</span>
+                            </label>
+                            <input
+                              type="number"
+                              id="manualLongitude"
+                              step="any"
+                              value={manualLongitude}
+                              onChange={(e) => {
+                                setManualLongitude(e.target.value);
+                                if (errors.longitude) {
+                                  setErrors(prev => ({ ...prev, longitude: '' }));
+                                }
+                              }}
+                              className={`input-field ${errors.longitude ? 'border-red-500 focus:ring-red-500' : ''}`}
+                              placeholder="例如：116.4074"
+                            />
+                            {errors.longitude && <p className="text-red-500 text-sm mt-1">{errors.longitude}</p>}
+                          </div>
+                        </div>
+                        {errors.coordinates && <p className="text-red-500 text-sm mt-2">{errors.coordinates}</p>}
+                      </div>
+
+                      {hasLocation && (
+                        <div className="bg-green-50 border border-green-200 rounded-lg p-3">
+                          <div className="flex items-center gap-2">
+                            <FaCheck className="text-green-500" />
+                            <span className="text-sm text-green-700">
+                              当前位置: {location.locationName || `${location.latitude?.toFixed(4)}, ${location.longitude?.toFixed(4)}`}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </>
